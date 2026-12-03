@@ -2,6 +2,8 @@ package com.hurios.huriosbackend.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hurios.huriosbackend.dto.PaymentDtos;
+import com.hurios.huriosbackend.entity.ChatSale;
+import com.hurios.huriosbackend.repository.ChatSaleRepository;
 import com.hurios.huriosbackend.entity.Product;
 import com.hurios.huriosbackend.entity.Sale;
 import com.hurios.huriosbackend.entity.SaleItem;
@@ -15,7 +17,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class PaymentService {
@@ -34,6 +38,9 @@ public class PaymentService {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private ChatSaleRepository chatSaleRepository;
 
     @Transactional
     public PaymentDtos.ProcessPaymentResponse processPayment(
@@ -105,11 +112,44 @@ public class PaymentService {
 
         sale = saleRepository.save(sale);
 
+        registrarVentaDelChat(sale.getId(), request);
+
         return new PaymentDtos.ProcessPaymentResponse(
                 true,
                 "Pago procesado exitosamente",
                 sale.getId()
         );
+    }
+
+    /**
+     * Cuenta como venta del bot solo los productos que venían en sus enlaces, con el precio
+     * del catálogo. Cada unidad comprada se atribuye a un enlace como máximo.
+     */
+    private void registrarVentaDelChat(Long saleId, PaymentDtos.ProcessPaymentRequest request) {
+        if (request.getChatLinks() == null) return;
+        Map<Long, Integer> disponibles = new HashMap<>();
+        request.getItems().forEach(i -> disponibles.merge(i.getProductId(), i.getQuantity(), Integer::sum));
+
+        for (PaymentDtos.ChatLink link : request.getChatLinks()) {
+            if (link.getRef() == null || !link.getRef().matches("[A-Za-z0-9]{1,40}") || link.getItems() == null) {
+                continue;
+            }
+            double monto = 0;
+            int unidades = 0;
+            for (PaymentDtos.ChatLinkItem item : link.getItems()) {
+                if (item.getProductId() == null || item.getQuantity() == null) continue;
+                int cantidad = Math.min(item.getQuantity(), disponibles.getOrDefault(item.getProductId(), 0));
+                if (cantidad <= 0) continue;
+                Product product = productRepository.findById(item.getProductId()).orElse(null);
+                if (product == null) continue;
+                disponibles.merge(item.getProductId(), -cantidad, Integer::sum);
+                monto += cantidad * product.getPrice();
+                unidades += cantidad;
+            }
+            if (unidades > 0) {
+                chatSaleRepository.save(new ChatSale(saleId, link.getRef(), Math.round(monto * 100) / 100.0, unidades));
+            }
+        }
     }
 
     public List<Sale> getUserSales(String userEmail) {

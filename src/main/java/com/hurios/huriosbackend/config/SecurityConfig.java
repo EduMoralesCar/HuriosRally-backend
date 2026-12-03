@@ -48,6 +48,8 @@ public class SecurityConfig {
                         .requestMatchers("/uploads/**").permitAll()
                         .requestMatchers("/api/images/**").permitAll()
                         .requestMatchers("/api/ml/**").permitAll()
+                        // El bot se identifica con su propia clave (cabecera X-Bot-Token)
+                        .requestMatchers("/api/bot/estado").permitAll()
                         .requestMatchers("/api/realtime/**").permitAll()
 
                         //  RUTAS PROTEGIDAS

@@ -5,6 +5,27 @@ import java.util.Map;
 
 public class PaymentDtos {
 
+    /** Enlace de carrito enviado por el bot y las cantidades que agregó. */
+    public static class ChatLink {
+        private String ref;
+        private List<ChatLinkItem> items;
+
+        public String getRef() { return ref; }
+        public void setRef(String ref) { this.ref = ref; }
+        public List<ChatLinkItem> getItems() { return items; }
+        public void setItems(List<ChatLinkItem> items) { this.items = items; }
+    }
+
+    public static class ChatLinkItem {
+        private Long productId;
+        private Integer quantity;
+
+        public Long getProductId() { return productId; }
+        public void setProductId(Long productId) { this.productId = productId; }
+        public Integer getQuantity() { return quantity; }
+        public void setQuantity(Integer quantity) { this.quantity = quantity; }
+    }
+
     public static class ProcessPaymentRequest {
         private CheckoutInfo checkoutInfo;
         private String paymentMethod;
@@ -13,6 +34,15 @@ public class PaymentDtos {
         private Double totalPrice;
         private Double shippingCost;
         private Double finalTotal;
+        private List<ChatLink> chatLinks;
+
+        public List<ChatLink> getChatLinks() {
+            return chatLinks;
+        }
+
+        public void setChatLinks(List<ChatLink> chatLinks) {
+            this.chatLinks = chatLinks;
+        }
 
         public CheckoutInfo getCheckoutInfo() {
             return checkoutInfo;

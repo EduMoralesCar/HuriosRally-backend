@@ -229,7 +229,6 @@ public class AuthService {
         Map<String, Object> res = new HashMap<>();
         res.put("ok", true);
         res.put("message", "Código de recuperación enviado a tu correo");
-        res.put("code", code);
         return res;
     }
 

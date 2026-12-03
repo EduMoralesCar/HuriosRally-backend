@@ -1,6 +1,9 @@
 package com.hurios.huriosbackend.controller;
 
+import com.hurios.huriosbackend.service.AdminGuard;
 import com.hurios.huriosbackend.service.MlIntencionService;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,9 +16,11 @@ import java.util.Map;
 public class MlIntencionController {
 
     private final MlIntencionService mlIntencionService;
+    private final AdminGuard adminGuard;
 
-    public MlIntencionController(MlIntencionService mlIntencionService) {
+    public MlIntencionController(MlIntencionService mlIntencionService, AdminGuard adminGuard) {
         this.mlIntencionService = mlIntencionService;
+        this.adminGuard = adminGuard;
     }
 
     @PostMapping("/clasificar")
@@ -33,7 +38,10 @@ public class MlIntencionController {
     }
 
     @GetMapping("/historial")
-    public ResponseEntity<List<Map<String, Object>>> obtenerHistorial() {
+    public ResponseEntity<List<Map<String, Object>>> obtenerHistorial(Authentication authentication) {
+        if (!adminGuard.esAdmin(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         return ResponseEntity.ok(mlIntencionService.obtenerHistorialConsultas());
     }
 

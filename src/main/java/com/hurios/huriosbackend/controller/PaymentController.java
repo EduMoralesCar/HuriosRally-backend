@@ -2,6 +2,7 @@ package com.hurios.huriosbackend.controller;
 
 import com.hurios.huriosbackend.dto.PaymentDtos;
 import com.hurios.huriosbackend.entity.Sale;
+import com.hurios.huriosbackend.service.AdminGuard;
 import com.hurios.huriosbackend.service.PaymentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -24,6 +25,9 @@ public class PaymentController {
 
     @Autowired
     private PaymentService paymentService;
+
+    @Autowired
+    private AdminGuard adminGuard;
 
     @PostMapping("/process")
     public ResponseEntity<?> processPayment(
@@ -79,6 +83,10 @@ public class PaymentController {
                 Map<String, String> error = new HashMap<>();
                 error.put("error", "Usuario no autenticado");
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(error);
+            }
+
+            if (!adminGuard.esAdmin(authentication)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "Solo administradores."));
             }
 
             List<Sale> sales = paymentService.getAllSales();

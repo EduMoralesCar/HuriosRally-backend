@@ -82,25 +82,30 @@ public class MlIntencionService {
             log.warn("Servicio ML en {} despertando ({}). Aplicando pipeline local sincronizado.", mlServiceUrl, e.getMessage());
         }
 
+        // La respuesta del microservicio se respeta tal cual; solo se completa si no respondió
         if (mlResult == null) {
             mlResult = ejecutarInferenciaSvmSincronizada(textoCliente, hora);
+            mlResult.put("intencion_predicha", mlResult.getOrDefault("intencion_predicha", "COTIZACION"));
+            mlResult.put("requiere_derivacion_humana", true);
+            mlResult.put("confianza_modelo", 0.5);
+            mlResult.put("probabilidades", Map.of());
+            mlResult.put("modo_operacion", "DEGRADACION_CONTROLADA_FALLBACK");
+            mlResult.put("productos_sugeridos_supabase", Collections.emptyList());
+            mlResult.put("accion_negocio_sugerida", "Servicio ML no disponible: responder manualmente.");
+            mlResult.put("respuesta_automatica_bot",
+                    "¡Hola! Recibimos tu consulta en Hurios Rally. Un asesor te confirmará la información en breve.");
         }
 
-        String intencion = String.valueOf(mlResult.getOrDefault("intencion_predicha", "COTIZACION"));
-        String textoNorm = String.valueOf(mlResult.getOrDefault("texto_normalizado", textoCliente.toLowerCase()));
-        boolean requiereHumano = Boolean.TRUE.equals(mlResult.get("requiere_derivacion_humana"));
-
-        List<Map<String, Object>> productosSugeridos = Collections.emptyList();
-        if ("COTIZACION".equals(intencion) || "CONSULTA_TECNICA".equals(intencion)) {
-            productosSugeridos = buscarRepuestosRelacionados(textoNorm);
+        List<Map<String, Object>> productosSugeridos = new ArrayList<>();
+        if (mlResult.get("productos_sugeridos_supabase") instanceof List<?> lista) {
+            for (Object item : lista) {
+                if (item instanceof Map<?, ?> mapa) {
+                    Map<String, Object> producto = new LinkedHashMap<>();
+                    mapa.forEach((clave, valor) -> producto.put(String.valueOf(clave), valor));
+                    productosSugeridos.add(producto);
+                }
+            }
         }
-        mlResult.put("productos_sugeridos_supabase", productosSugeridos);
-
-        String accionLimpia = construirAccionNegocio(intencion, requiereHumano);
-        mlResult.put("accion_negocio_sugerida", accionLimpia);
-
-        String respuestaBot = construirRespuestaAutomaticaCliente(intencion, productosSugeridos, requiereHumano);
-        mlResult.put("respuesta_automatica_bot", respuestaBot);
 
         LocalDateTime fin = LocalDateTime.now(ZONA_LIMA);
         mlResult.put("timestamp_primer_mensaje", inicio.format(FMT));
@@ -216,64 +221,6 @@ public class MlIntencionService {
         }
     }
 
-    private String construirAccionNegocio(String intencion, boolean requiereHumano) {
-        Map<String, String> acciones = Map.of(
-                "COTIZACION", "Enviar cotización automática con precio actualizado, stock disponible en almacén y opciones de pago (Yape, Plin o tarjeta).",
-                "CONSULTA_TECNICA", "Brindar ficha de compatibilidad técnica del repuesto y, si requiere validación mecánica específica, asignar a un asesor.",
-                "ESTADO_PEDIDO", "Consultar el estado actual de la compra y notificar al cliente el seguimiento de entrega o disponibilidad de recojo.",
-                "SPAM", "Archivar automáticamente como mensaje publicitario o ajeno al giro del negocio sin generar alerta en ventas."
-        );
-        String base = acciones.getOrDefault(intencion, "Asignar a bandeja de atención.");
-        if (requiereHumano && !"SPAM".equals(intencion)) {
-            return "Atención asistida recomendada: " + base;
-        }
-        return base;
-    }
-
-    private String construirRespuestaAutomaticaCliente(
-            String intencion,
-            List<Map<String, Object>> productos,
-            boolean requiereHumano
-    ) {
-        if ("COTIZACION".equals(intencion)) {
-            if (!productos.isEmpty()) {
-                StringBuilder sb = new StringBuilder("¡Hola! Gracias por escribir a Hurios Rally. Tenemos disponibilidad inmediata en almacén para tu consulta:\n\n");
-                for (Map<String, Object> p : productos) {
-                    sb.append(String.format(
-                            Locale.US,
-                            "• %s — S/ %.2f (Stock: %s und.)\n",
-                            p.get("nombre"),
-                            ((Number) p.get("precio_soles")).doubleValue(),
-                            p.get("stock_disponible")
-                    ));
-                }
-                sb.append("\n✅ Puedes comprarlos las 24 horas en nuestra tienda web pagando con Yape, Plin o tarjeta.\n\n💬 ¿Deseas cotizar otro repuesto? Escríbeme el nombre de la pieza o envía MENU.");
-                return sb.toString();
-            }
-            return "¡Hola! Hemos procesado tu solicitud de cotización en Hurios Rally. Contamos con repuestos para Bajaj Torito, TVS King y motos lineales.\n\n💬 Por favor escríbeme el nombre exacto de la pieza (ej. Cilindro, Embrague, Zapata de freno, Amortiguador) o envía MENU.";
-        }
-        if ("CONSULTA_TECNICA".equals(intencion)) {
-            if (!productos.isEmpty()) {
-                Map<String, Object> p = productos.get(0);
-                return String.format(
-                        Locale.US,
-                        "¡Hola! Sobre tu consulta técnica en Hurios Rally, contamos en catálogo con:\n• %s (S/ %.2f — Stock: %s und.)\n\n🔧 %s\n\n💬 ¿Tienes otra consulta técnica o deseas cotizar otra pieza? Escríbeme aquí abajo o envía MENU.",
-                        p.get("nombre"),
-                        ((Number) p.get("precio_soles")).doubleValue(),
-                        p.get("stock_disponible"),
-                        requiereHumano
-                                ? "Hemos dejado registrada tu consulta para que el especialista mecánico valide las medidas específicas de tu vehículo."
-                                : "Este repuesto cuenta con garantía de compatibilidad estándar para tu modelo."
-                );
-            }
-            return "¡Hola! Hemos registrado tu consulta técnica de compatibilidad en Hurios Rally. Nuestro sistema dejó priorizada tu pregunta técnica.\n\n💬 ¿Deseas consultar el precio o stock de algún repuesto adicional? Escríbeme el nombre de la pieza o envía MENU.";
-        }
-        if ("ESTADO_PEDIDO".equals(intencion)) {
-            return "¡Hola! Hemos recibido tu consulta sobre el estado de tu pedido o pago (Yape/Plin/Tarjeta). Tu orden se encuentra registrada y priorizada en el área de despacho; puedes descargar tu comprobante electrónico en la sección 'Mis Pedidos' de la web.\n\n💬 ¿Deseas realizar otra consulta? Escríbeme o envía MENU.";
-        }
-        return "Gracias por comunicarte con Hurios Rally. Nuestro asistente automático atiende consultas de repuestos las 24 horas.";
-    }
-
     public Map<String, Object> obtenerMetricasModelo() {
         try {
             HttpRequest request = HttpRequest.newBuilder()
@@ -376,53 +323,14 @@ public class MlIntencionService {
 
     private Map<String, Object> construirResumenMetricasOficiales() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("semilla_reproducibilidad", 42);
-        m.put("total_registros", 520);
-        m.put("registros_entrenamiento", 416);
-        m.put("registros_prueba", 104);
-        m.put("porcentaje_fuera_horario", 43.27);
-        m.put("modelo_ganador", "SVM Lineal");
-        m.put("f1_macro_ganador", 0.9393);
-        m.put("accuracy_ganador", 0.9423);
-        m.put("cumple_meta_apf2_085", true);
+        m.put("version_modelo", "v2.2.0");
+        m.put("modelo_ganador", "Regresión Logística Multiclase");
+        m.put("registros_entrenamiento", 736);
+        m.put("registros_prueba", 203);
+        m.put("f1_macro_ganador", 0.6533);
         m.put("clases", List.of("COTIZACION", "CONSULTA_TECNICA", "ESTADO_PEDIDO", "SPAM"));
         return m;
     }
 
-    private List<Map<String, Object>> buscarRepuestosRelacionados(String textoNormalizado) {
-        try {
-            String[] tokens = textoNormalizado.split("\\s+");
-            Set<String> palabrasClave = Arrays.stream(tokens)
-                    .filter(t -> t.length() >= 4)
-                    .filter(t -> !List.of("hola", "tienes", "cuanto", "precio", "stock", "para", "amigo", "bajaj", "torito", "como", "sale", "favor", "buenas", "noches", "tardes").contains(t))
-                    .collect(Collectors.toSet());
 
-            List<Product> todos = productRepository.findAll();
-            List<Product> coincidencias = todos.stream()
-                    .filter(p -> p.getName() != null && palabrasClave.stream()
-                            .anyMatch(kw -> p.getName().toLowerCase().contains(kw)
-                                    || (p.getCategory() != null && p.getCategory().toLowerCase().contains(kw))))
-                    .limit(3)
-                    .collect(Collectors.toList());
-
-            if (coincidencias.isEmpty() && !todos.isEmpty()) {
-                coincidencias = todos.stream().limit(2).collect(Collectors.toList());
-            }
-
-            return coincidencias.stream()
-                    .map(p -> {
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("id", p.getId());
-                        item.put("nombre", p.getName());
-                        item.put("categoria", p.getCategory());
-                        item.put("precio_soles", p.getPrice());
-                        item.put("stock_disponible", p.getStock());
-                        return item;
-                    })
-                    .collect(Collectors.toList());
-        } catch (Exception e) {
-            log.warn("No se pudo consultar catálogo para enriquecer respuesta ML: {}", e.getMessage());
-            return Collections.emptyList();
-        }
-    }
 }
